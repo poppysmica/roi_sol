@@ -1,0 +1,383 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { motion } from "framer-motion";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { AnimatedNumber } from "@/components/animated-number";
+import { calculateROI, generateSuggestions } from "@/lib/roi-calculator";
+import {
+  ArrowLeft,
+  TrendingUp,
+  TrendingDown,
+  Download,
+  Share2,
+  Mail,
+  CheckCircle2,
+  XCircle,
+  Lightbulb,
+  ArrowRight,
+} from "lucide-react";
+
+export default function ResultsPage() {
+  const router = useRouter();
+  const [loading, setLoading] = useState(true);
+  const [result, setResult] = useState<any>(null);
+  const [formData, setFormData] = useState<any>(null);
+
+  useEffect(() => {
+    // Load data from localStorage
+    const data = localStorage.getItem("sollaFormData");
+    if (!data) {
+      router.push("/");
+      return;
+    }
+
+    const parsed = JSON.parse(data);
+    setFormData(parsed);
+
+    // Parse tasks (split by lines and filter empty)
+    const taskLines = parsed.tasks
+      .split("\n")
+      .map((line: string) => line.trim().replace(/^[-•*]\s*/, ""))
+      .filter((line: string) => line.length > 0);
+
+    const tasks = taskLines.map((description: string) => ({ description }));
+
+    // Calculate ROI
+    const roiResult = calculateROI(tasks, parsed.role, parsed.industry, parsed.company);
+    setResult(roiResult);
+    setLoading(false);
+  }, [router]);
+
+  if (loading || !result || !formData) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="text-center">
+          <motion.div
+            animate={{ rotate: 360 }}
+            transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
+            className="inline-block"
+          >
+            <TrendingUp className="h-12 w-12 text-primary" />
+          </motion.div>
+          <p className="mt-4 text-lg text-muted-foreground">Calculating your ROI...</p>
+        </div>
+      </div>
+    );
+  }
+
+  const suggestions = generateSuggestions(result);
+
+  // Prepare chart data
+  const chartData = result.tasks.slice(0, 10).map((task: any) => ({
+    name: task.description.substring(0, 30) + (task.description.length > 30 ? "..." : ""),
+    roi: task.roi,
+    fill: task.roi > result.totalROI / result.tasks.length ? "hsl(var(--chart-1))" : "hsl(var(--chart-3))",
+  }));
+
+  const handleExport = (type: string) => {
+    const data = JSON.stringify({ formData, result }, null, 2);
+
+    switch (type) {
+      case "csv":
+        const csv = result.tasks
+          .map((t: any) => `"${t.description}","$${t.roi}","${t.effort}","${t.category}"`)
+          .join("\n");
+        const csvContent = `Task,ROI,Effort,Category\n${csv}`;
+        downloadFile(csvContent, "solla-roi-analysis.csv", "text/csv");
+        break;
+
+      case "json":
+        downloadFile(data, "solla-roi-analysis.json", "application/json");
+        break;
+
+      case "slack":
+        const slackMessage = formatForSlack(result);
+        navigator.clipboard.writeText(slackMessage);
+        alert("Copied to clipboard! Paste in Slack.");
+        break;
+
+      case "email":
+        const subject = encodeURIComponent("My Work ROI Analysis - Solla.AI");
+        const body = encodeURIComponent(formatForEmail(result));
+        window.open(`mailto:?subject=${subject}&body=${body}`);
+        break;
+    }
+  };
+
+  const downloadFile = (content: string, filename: string, mimeType: string) => {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const formatForSlack = (result: any) => {
+    return `*🎯 Work ROI Analysis*
+
+*Total Weekly Impact:* $${result.totalROI.toLocaleString()}
+
+*Top 3 High-ROI Tasks:*
+${result.highROITasks
+  .slice(0, 3)
+  .map((t: any, i: number) => `${i + 1}. ${t.description} - *$${t.roi.toLocaleString()}*`)
+  .join("\n")}
+
+*Stop Doing:*
+${result.stopDoingTasks.length > 0 ? result.stopDoingTasks.map((t: any) => `• ${t.description}`).join("\n") : "None identified"}
+
+_Analysis by Solla.AI_`;
+  };
+
+  const formatForEmail = (result: any) => {
+    return `Work ROI Analysis
+
+Total Weekly Impact: $${result.totalROI.toLocaleString()}
+
+Top High-ROI Tasks:
+${result.highROITasks.map((t: any, i: number) => `${i + 1}. ${t.description} - $${t.roi.toLocaleString()}`).join("\n")}
+
+Stop Doing:
+${result.stopDoingTasks.length > 0 ? result.stopDoingTasks.map((t: any) => `• ${t.description}`).join("\n") : "None identified"}
+
+Analysis generated by Solla.AI`;
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-background via-background to-primary/5">
+      <div className="container mx-auto px-4 py-8">
+        {/* Header */}
+        <div className="flex items-center justify-between mb-8">
+          <Button variant="ghost" onClick={() => router.push("/")} className="gap-2">
+            <ArrowLeft className="h-4 w-4" />
+            Back
+          </Button>
+
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => handleExport("slack")}>
+              <Share2 className="h-4 w-4 mr-2" />
+              Slack
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => handleExport("email")}>
+              <Mail className="h-4 w-4 mr-2" />
+              Email
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => handleExport("csv")}>
+              <Download className="h-4 w-4 mr-2" />
+              CSV
+            </Button>
+          </div>
+        </div>
+
+        {/* Total ROI Card */}
+        <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ duration: 0.5 }}>
+          <Card className="mb-8 border-primary/30 bg-gradient-to-br from-primary/10 to-primary/5">
+            <CardContent className="pt-8">
+              <div className="text-center">
+                <h2 className="text-2xl font-semibold mb-2 text-muted-foreground">Your Total Weekly Impact</h2>
+                <div className="text-6xl md:text-8xl font-bold text-primary mb-4">
+                  $
+                  <AnimatedNumber
+                    value={result.totalROI}
+                    format={(value) => value.toLocaleString()}
+                  />
+                </div>
+                <p className="text-lg text-muted-foreground">
+                  Based on {result.tasks.length} tasks analyzed for {formData.role} in {formData.industry}
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+        </motion.div>
+
+        {/* Suggestions */}
+        <Card className="mb-8">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Lightbulb className="h-6 w-6 text-primary" />
+              Key Insights
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-3">
+              {suggestions.map((suggestion, index) => (
+                <motion.div
+                  key={index}
+                  initial={{ x: -20, opacity: 0 }}
+                  animate={{ x: 0, opacity: 1 }}
+                  transition={{ delay: index * 0.1 }}
+                  className="flex items-start gap-3 p-3 rounded-lg bg-muted/50"
+                >
+                  <div className="text-xl">{suggestion.split(" ")[0]}</div>
+                  <p className="text-sm">{suggestion.substring(suggestion.indexOf(" ") + 1)}</p>
+                </motion.div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Chart */}
+        <Card className="mb-8">
+          <CardHeader>
+            <CardTitle>ROI by Task</CardTitle>
+            <CardDescription>Your top 10 tasks ranked by financial impact</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ResponsiveContainer width="100%" height={400}>
+              <BarChart data={chartData} layout="horizontal">
+                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                <XAxis type="number" stroke="hsl(var(--muted-foreground))" />
+                <YAxis type="category" dataKey="name" width={150} stroke="hsl(var(--muted-foreground))" />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: "hsl(var(--popover))",
+                    border: "1px solid hsl(var(--border))",
+                    borderRadius: "8px",
+                  }}
+                  formatter={(value) => [`$${value.toLocaleString()}`, "ROI"]}
+                />
+                <Bar dataKey="roi" radius={[0, 8, 8, 0]}>
+                  {chartData.map((entry: any, index: number) => (
+                    <Cell key={`cell-${index}`} fill={entry.fill} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </CardContent>
+        </Card>
+
+        {/* High ROI vs Low ROI Tasks */}
+        <div className="grid md:grid-cols-2 gap-6 mb-8">
+          {/* High ROI Tasks */}
+          <Card className="border-green-500/30">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-green-400">
+                <TrendingUp className="h-5 w-5" />
+                High-ROI Tasks
+              </CardTitle>
+              <CardDescription>Focus your time here</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-3">
+                {result.highROITasks.map((task: any, index: number) => (
+                  <motion.div
+                    key={index}
+                    initial={{ x: -20, opacity: 0 }}
+                    animate={{ x: 0, opacity: 1 }}
+                    transition={{ delay: index * 0.05 }}
+                    className="p-4 rounded-lg bg-green-500/10 border border-green-500/20"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2 mb-1">
+                          <CheckCircle2 className="h-4 w-4 text-green-400 shrink-0" />
+                          <p className="text-sm font-medium">{task.description}</p>
+                        </div>
+                        <div className="flex gap-2 mt-2">
+                          <Badge variant="success" className="text-xs">
+                            ${task.roi.toLocaleString()}
+                          </Badge>
+                          <Badge variant="outline" className="text-xs">
+                            {task.effort} effort
+                          </Badge>
+                        </div>
+                      </div>
+                    </div>
+                  </motion.div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Low ROI Tasks */}
+          <Card className="border-red-500/30">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-red-400">
+                <TrendingDown className="h-5 w-5" />
+                Low-ROI Tasks
+              </CardTitle>
+              <CardDescription>Consider delegating or eliminating</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-3">
+                {result.lowROITasks.map((task: any, index: number) => (
+                  <motion.div
+                    key={index}
+                    initial={{ x: 20, opacity: 0 }}
+                    animate={{ x: 0, opacity: 1 }}
+                    transition={{ delay: index * 0.05 }}
+                    className="p-4 rounded-lg bg-red-500/10 border border-red-500/20"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2 mb-1">
+                          <XCircle className="h-4 w-4 text-red-400 shrink-0" />
+                          <p className="text-sm font-medium">{task.description}</p>
+                        </div>
+                        <div className="flex gap-2 mt-2">
+                          <Badge variant="destructive" className="text-xs">
+                            ${task.roi.toLocaleString()}
+                          </Badge>
+                          <Badge variant="outline" className="text-xs">
+                            {task.effort} effort
+                          </Badge>
+                        </div>
+                      </div>
+                    </div>
+                  </motion.div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Stop Doing List */}
+        {result.stopDoingTasks.length > 0 && (
+          <Card className="mb-8 border-destructive/30">
+            <CardHeader>
+              <CardTitle className="text-destructive">🛑 Stop Doing These Tasks</CardTitle>
+              <CardDescription>High effort, low return - delegate or eliminate</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-3">
+                {result.stopDoingTasks.map((task: any, index: number) => (
+                  <div key={index} className="p-4 rounded-lg bg-destructive/10 border border-destructive/20">
+                    <p className="font-medium">{task.description}</p>
+                    <p className="text-sm text-muted-foreground mt-1">
+                      Only ${task.roi.toLocaleString()} value for {task.effort} effort
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* CTA to Roadmap */}
+        <Card className="border-primary/30 bg-gradient-to-br from-primary/10 to-primary/5">
+          <CardContent className="pt-6">
+            <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+              <div>
+                <h3 className="text-xl font-semibold mb-2">Ready to take action?</h3>
+                <p className="text-muted-foreground">Get your personalized 30-day roadmap to maximize ROI</p>
+              </div>
+              <Button size="lg" className="gradient-purple" onClick={() => router.push("/roadmap")}>
+                View Your Roadmap
+                <ArrowRight className="ml-2 h-5 w-5" />
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}
